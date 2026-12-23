@@ -13,9 +13,24 @@ from cards import pair_card, ping_card
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 START = time.time()
-if os.environ.get("APPSTATE_JSON"):
-    with open(os.path.join(BASE, APPSTATE_FILE), "w", encoding="utf-8") as _f:
-        _f.write(os.environ["APPSTATE_JSON"])
+
+# ---- Render-এ APPSTATE_JSON থেকে appstate.json বানানো ----
+APPSTATE_PATH = os.path.join(BASE, APPSTATE_FILE)
+_env_state = os.environ.get("APPSTATE_JSON", "").strip()
+if _env_state:
+    with open(APPSTATE_PATH, "w", encoding="utf-8") as _f:
+        _f.write(_env_state)
+    print(f"[setup] appstate.json তৈরি হয়েছে: {APPSTATE_PATH}")
+elif not os.path.exists(APPSTATE_PATH):
+    print("[setup] ERROR: APPSTATE_JSON Environment Variable পাওয়া যায়নি।")
+    raise SystemExit(1)
+
+# ---- Render-এ YT_COOKIES থেকে yt_cookies.txt বানানো (YouTube bot-check এড়াতে) ----
+YT_COOKIE_PATH = os.path.join(BASE, "yt_cookies.txt")
+if os.environ.get("YT_COOKIES", "").strip():
+    with open(YT_COOKIE_PATH, "w", encoding="utf-8") as _f:
+        _f.write(os.environ["YT_COOKIES"].strip() + "\n")
+    print("[setup] yt_cookies.txt তৈরি হয়েছে")
 
 # /pair-এর random লেখা (English)। {boy} আর {girl} জায়গায় নাম বসবে এবং mention হবে।
 PAIR_MESSAGES = [
@@ -108,6 +123,8 @@ class WelcomeBot(Client):
     # ---------- commands ----------
     async def cmd_ping(self, thread_id, msg_id, sender_id, mentions):
         sender = (await self.get_users([sender_id])).get(sender_id)
+        if sender is None:
+            return
         people = [sender]
         if mentions and mentions[0].user_id != self.uid and mentions[0].user_id != sender_id:
             tid = mentions[0].user_id
@@ -129,7 +146,8 @@ class WelcomeBot(Client):
         up = int(time.time() - START)
         h, r = divmod(up, 3600)
         mi, sec = divmod(r, 60)
-        footer = f"CPU cores: {psutil.cpu_count()}   •   Uptime: {h}h {mi}m {sec}s   •   Python {platform.python_version()}"
+        footer = (f"CPU cores: {psutil.cpu_count()}   •   Uptime: {h}h {mi}m {sec}s   •   "
+                  f"Python {platform.python_version()}")
 
         path = os.path.join(tempfile.gettempdir(), "ping.png")
         ping_card(cpu, temp, vm.percent, vm.used / 2**30, vm.total / 2**30,
@@ -151,6 +169,8 @@ class WelcomeBot(Client):
     async def cmd_pair(self, thread_id, msg_id, sender_id, mentions):
         me_u = (await self.get_users([sender_id])).get(sender_id)
         my_g = _gender(me_u)
+        if mentions and mentions[0].user_id == sender_id:
+            mentions = None
         if mentions and mentions[0].user_id != self.uid:
             tid = mentions[0].user_id
             target = (await self.get_users([tid])).get(tid)
@@ -180,16 +200,20 @@ class WelcomeBot(Client):
 
     async def cmd_sing(self, thread_id, msg_id, query):
         if not query:
-            return await self.send_text("Please give a song name. Example: /sing tumi ache", thread_id, reply_to=msg_id)
+            return await self.send_text("Please give a song name. Example: /sing tumi ache",
+                                        thread_id, reply_to=msg_id)
         await self.react("⏳", msg_id, thread_id)
         out = tempfile.mkdtemp()
         opts = {
             "format": "bestaudio/best",
             "outtmpl": os.path.join(out, "song.%(ext)s"),
-            "noplaylist": True, "quiet": True,
+            "noplaylist": True,
+            "quiet": True,
             "max_filesize": SING_MAX_MB * 1024 * 1024,
             "default_search": "ytsearch1",
             "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}],
+            "cookiefile": YT_COOKIE_PATH if os.path.exists(YT_COOKIE_PATH) else None,
+            "js_runtimes": {"deno": {}},
         }
         try:
             await asyncio.to_thread(lambda: yt_dlp.YoutubeDL(opts).download([query]))
@@ -205,7 +229,7 @@ class WelcomeBot(Client):
 
 
 async def main():
-    async with WelcomeBot(os.path.join(BASE, APPSTATE_FILE), log_level="INFO") as bot:
+    async with WelcomeBot(APPSTATE_PATH, log_level="INFO") as bot:
         await bot.listen()
 
 
