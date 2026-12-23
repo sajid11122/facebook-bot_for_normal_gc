@@ -1,0 +1,5 @@
+fbchat-muqit==1.2.2
+yt-dlp
+psutil
+Pillow
+requests
